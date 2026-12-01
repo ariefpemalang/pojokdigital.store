@@ -1,0 +1,20 @@
+# Local configuration with database & API secrets
+/config/config.php
+.env
+
+# Uploaded user/product files
+/storage/uploads/thumbs/*
+!/storage/uploads/thumbs/.gitkeep
+/storage/uploads/qris/*
+!/storage/uploads/qris/.gitkeep
+/storage/uploads/proofs/*
+!/storage/uploads/proofs/.gitkeep
+/storage/protected/*
+!/storage/protected/.gitkeep
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

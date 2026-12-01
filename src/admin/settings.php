@@ -1,0 +1,200 @@
+<?php
+$adminTitle = 'Pengaturan Toko & Pembayaran';
+require ROOT_PATH . '/src/admin/layout_top.php';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    verify_csrf();
+    $action = $_POST['action'] ?? 'save_settings';
+
+    if ($action === 'save_settings') {
+        $keys = [
+            'site_name', 'site_tagline', 'hero_badge', 'hero_title', 'hero_subtitle',
+            'whatsapp_number', 'footer_text', 'payment_mode', 'manual_bank_info',
+            'midtrans_is_production', 'midtrans_merchant_id', 'midtrans_client_key', 'midtrans_server_key'
+        ];
+
+        $stmt = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+        foreach ($keys as $k) {
+            $val = trim((string)($_POST[$k] ?? ''));
+            $stmt->execute([$k, $val]);
+        }
+
+        // Upload static QRIS image if provided
+        if (!empty($_FILES['qris_file']['name'])) {
+            $up = handle_file_upload(
+                $_FILES['qris_file'],
+                ROOT_PATH . '/storage/uploads/qris',
+                ['jpg', 'jpeg', 'png', 'webp'],
+                5242880
+            );
+            if ($up['ok']) {
+                $stmt->execute(['manual_qris_image', $up['stored_name']]);
+            } else {
+                set_flash('error', 'QRIS gagal diupload: ' . $up['error']);
+                redirect_to('/admin/settings');
+            }
+        }
+
+        if (!empty($_POST['remove_qris'])) {
+            $stmt->execute(['manual_qris_image', '']);
+        }
+
+        set_flash('success', 'Pengaturan toko & pembayaran berhasil disimpan!');
+        redirect_to('/admin/settings');
+    }
+
+    if ($action === 'change_password') {
+        $newPass = (string)($_POST['new_password'] ?? '');
+        if (strlen($newPass) < 6) {
+            set_flash('error', 'Password baru minimal 6 karakter.');
+            redirect_to('/admin/settings');
+        }
+        $hash = password_hash($newPass, PASSWORD_DEFAULT);
+        $pdo->prepare("UPDATE admins SET password_hash = ? WHERE id = ?")->execute([$hash, (int)$_SESSION['admin_id']]);
+        set_flash('success', 'Password admin berhasil diperbarui.');
+        redirect_to('/admin/settings');
+    }
+}
+
+$webhookUrl = base_url('/webhook/midtrans');
+$qrisImg = setting($pdo, 'manual_qris_image');
+?>
+
+<div class="max-w-4xl space-y-6">
+    <form method="POST" action="/admin/settings" enctype="multipart/form-data" class="space-y-6">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="save_settings">
+
+        <!-- Storefront Identity -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h2 class="text-base font-extrabold text-slate-900 border-b border-slate-100 pb-3">🏪 Identitas Toko & Tampilan Depan</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Nama Toko</label>
+                    <input type="text" name="site_name" value="<?= e(setting($pdo, 'site_name')) ?>"
+                           class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Nomor WhatsApp Admin (cth: 62812...)</label>
+                    <input type="text" name="whatsapp_number" value="<?= e(setting($pdo, 'whatsapp_number')) ?>"
+                           class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-indigo-500">
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Tagline Toko</label>
+                    <input type="text" name="site_tagline" value="<?= e(setting($pdo, 'site_tagline')) ?>"
+                           class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-indigo-500">
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Badge Atas Hero</label>
+                    <input type="text" name="hero_badge" value="<?= e(setting($pdo, 'hero_badge')) ?>"
+                           class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-indigo-500">
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Judul Utama Hero</label>
+                    <input type="text" name="hero_title" value="<?= e(setting($pdo, 'hero_title')) ?>"
+                           class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-indigo-500">
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Subjudul Hero</label>
+                    <textarea name="hero_subtitle" rows="2" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-indigo-500"><?= e(setting($pdo, 'hero_subtitle')) ?></textarea>
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Teks Footer</label>
+                    <input type="text" name="footer_text" value="<?= e(setting($pdo, 'footer_text')) ?>"
+                           class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-indigo-500">
+                </div>
+            </div>
+        </div>
+
+        <!-- Payment Settings -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
+            <h2 class="text-base font-extrabold text-slate-900 border-b border-slate-100 pb-3">💳 Pengaturan Pembayaran</h2>
+
+            <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1.5">Mode Pembayaran Aktif di Checkout</label>
+                <select name="payment_mode" class="w-full sm:w-80 px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white outline-none focus:border-indigo-500">
+                    <?php $pm = setting($pdo, 'payment_mode', 'manual'); ?>
+                    <option value="manual" <?= $pm === 'manual' ? 'selected' : '' ?>>Manual (Transfer Bank & QRIS Toko)</option>
+                    <option value="midtrans" <?= $pm === 'midtrans' ? 'selected' : '' ?>>Otomatis Midtrans Saja</option>
+                    <option value="both" <?= $pm === 'both' ? 'selected' : '' ?>>Keduanya (Midtrans + Manual)</option>
+                </select>
+            </div>
+
+            <!-- Manual Bank & QRIS -->
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-4">
+                <h3 class="text-sm font-bold text-slate-900">🏦 Rekening Bank & QRIS Statis (Untuk Pembayaran Manual)</h3>
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Daftar Rekening / E-Wallet</label>
+                    <textarea name="manual_bank_info" rows="3" class="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl outline-none"><?= e(setting($pdo, 'manual_bank_info')) ?></textarea>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-600 mb-1">Upload Gambar QRIS Statis (Opsional)</label>
+                    <input type="file" name="qris_file" accept=".jpg,.jpeg,.png,.webp"
+                           class="block w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:text-indigo-700 file:font-semibold">
+                    <?php if ($qrisImg !== ''): ?>
+                        <div class="mt-3 flex items-center gap-4">
+                            <img src="/storage/uploads/qris/<?= e($qrisImg) ?>" alt="QRIS" class="w-24 rounded-lg border border-slate-200">
+                            <label class="text-xs text-rose-600 font-semibold cursor-pointer">
+                                <input type="checkbox" name="remove_qris" value="1"> Hapus gambar QRIS
+                            </label>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            </div>
+
+            <!-- Midtrans -->
+            <div class="bg-indigo-50/50 border border-indigo-100 rounded-xl p-5 space-y-4">
+                <h3 class="text-sm font-bold text-indigo-950">⚡ Midtrans Snap API (Otomatis QRIS, GoPay, OVO, Virtual Account)</h3>
+                <div class="bg-white border border-indigo-200 rounded-xl p-3 text-xs">
+                    <span class="font-bold text-slate-700 block mb-1">Payment Notification URL (Tempel di Dashboard Midtrans &gt; Settings &gt; Configuration):</span>
+                    <code class="text-indigo-700 font-mono select-all"><?= e($webhookUrl) ?></code>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">Mode Environment</label>
+                        <select name="midtrans_is_production" class="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl outline-none">
+                            <?php $prodFlag = setting($pdo, 'midtrans_is_production', '0'); ?>
+                            <option value="0" <?= $prodFlag === '0' ? 'selected' : '' ?>>Sandbox (Uji Coba)</option>
+                            <option value="1" <?= $prodFlag === '1' ? 'selected' : '' ?>>Production (Live Terima Uang)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">Merchant ID</label>
+                        <input type="text" name="midtrans_merchant_id" value="<?= e(setting($pdo, 'midtrans_merchant_id')) ?>"
+                               placeholder="G123456789" class="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">Client Key</label>
+                        <input type="text" name="midtrans_client_key" value="<?= e(setting($pdo, 'midtrans_client_key')) ?>"
+                               placeholder="Mid-client-..." class="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">Server Key</label>
+                        <input type="password" name="midtrans_server_key" value="<?= e(setting($pdo, 'midtrans_server_key')) ?>"
+                               placeholder="Mid-server-..." class="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl outline-none">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-6 py-3 rounded-xl shadow-sm transition">
+            💾 Simpan Semua Pengaturan
+        </button>
+    </form>
+
+    <!-- Change Admin Password -->
+    <form method="POST" action="/admin/settings" class="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="change_password">
+        <h2 class="text-base font-extrabold text-slate-900">🔐 Ganti Password Admin</h2>
+        <div class="flex flex-col sm:flex-row gap-3">
+            <input type="password" name="new_password" required minlength="6" placeholder="Password baru (minimal 6 karakter)"
+                   class="flex-1 px-4 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-indigo-500">
+            <button type="submit" class="bg-slate-900 hover:bg-slate-800 text-white font-bold px-5 py-2.5 rounded-xl text-sm transition">
+                Perbarui Password
+            </button>
+        </div>
+    </form>
+</div>
+
+<?php require ROOT_PATH . '/src/admin/layout_bottom.php'; ?>
