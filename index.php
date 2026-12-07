@@ -86,6 +86,74 @@ if ($path === '/webhook/midtrans') {
     exit;
 }
 
+// API: Cek Status Order untuk Auto-Refresh Halaman Bayar
+if ($path === '/api/order-status') {
+    header('Content-Type: application/json');
+    $orderCode = trim((string)($_GET['order'] ?? ''));
+    $token     = trim((string)($_GET['token'] ?? ''));
+
+    $stmt = $pdo->prepare("SELECT access_token, payment_status FROM orders WHERE order_code = ? LIMIT 1");
+    $stmt->execute([$orderCode]);
+    $ord = $stmt->fetch();
+
+    if (!$ord || !hash_equals((string)$ord['access_token'], $token)) {
+        http_response_code(403);
+        echo json_encode(['status' => 'forbidden']);
+        exit;
+    }
+
+    echo json_encode(['status' => $ord['payment_status']]);
+    exit;
+}
+
+// Webhook: QRIN Payment Notification (https://qrin.web.id)
+if ($path === '/webhook/qrin') {
+    header('Content-Type: application/json');
+    $raw = (string)file_get_contents('php://input');
+    $sig = (string)($_SERVER['HTTP_X_CALLBACK_SIGNATURE'] ?? '');
+
+    if (!qrin_verify_signature($pdo, $raw, $sig)) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'Invalid signature']);
+        exit;
+    }
+
+    $notif = json_decode($raw, true);
+    if (!is_array($notif)) {
+        http_response_code(400);
+        echo json_encode(['success' => false, 'message' => 'Invalid JSON']);
+        exit;
+    }
+
+    $orderCode = (string)($notif['no_ref_merchant'] ?? '');
+    $qrinStatus = strtolower((string)($notif['status'] ?? ''));
+    $qrinRef    = (string)($notif['no_referensi'] ?? ($notif['id'] ?? ''));
+
+    $stmt = $pdo->prepare("SELECT id FROM orders WHERE order_code = ? LIMIT 1");
+    $stmt->execute([$orderCode]);
+    $order = $stmt->fetch();
+
+    if (!$order) {
+        http_response_code(404);
+        echo json_encode(['success' => false, 'message' => 'Order not found']);
+        exit;
+    }
+
+    if ($qrinRef !== '') {
+        $pdo->prepare("UPDATE orders SET qrin_reference = ? WHERE id = ?")->execute([$qrinRef, (int)$order['id']]);
+    }
+
+    if ($qrinStatus === 'success') {
+        mark_order_paid($pdo, (int)$order['id'], $qrinRef);
+    } elseif (in_array($qrinStatus, ['failed', 'expired'], true)) {
+        $pdo->prepare("UPDATE orders SET payment_status = ? WHERE id = ? AND payment_status = 'pending'")
+            ->execute([$qrinStatus, (int)$order['id']]);
+    }
+
+    echo json_encode(['success' => true, 'message' => 'OK']);
+    exit;
+}
+
 // Admin routes
 if ($path === '/admin/login') {
     require ROOT_PATH . '/src/admin/login.php';

@@ -85,7 +85,10 @@ if (!empty($orders)) {
                     <tr class="hover:bg-slate-50 align-top">
                         <td class="px-5 py-4">
                             <div class="font-extrabold text-indigo-600"><?= e($ord['order_code']) ?></div>
-                            <div class="text-xs text-slate-400 mb-1.5"><?= date('d M Y H:i', strtotime($ord['created_at'])) ?> • <?= strtoupper(e($ord['payment_method'])) ?></div>
+                            <div class="text-xs text-slate-400 mb-1.5">
+                                <?= date('d M Y H:i', strtotime($ord['created_at'])) ?> •
+                                <?= strtoupper(e($ord['payment_method'])) ?><?= !empty($ord['qrin_channel']) ? ' (' . strtoupper(e($ord['qrin_channel'])) . ')' : '' ?>
+                            </div>
                             <ul class="text-xs text-slate-700 space-y-0.5 list-disc list-inside">
                                 <?php foreach ($items as $it): ?>
                                     <li><?= e($it['product_title']) ?></li>
@@ -112,6 +115,8 @@ if (!empty($orders)) {
                         <td class="px-5 py-4">
                             <?php if ($ord['payment_status'] === 'paid'): ?>
                                 <span class="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-bold">✅ Lunas</span>
+                            <?php elseif (in_array($ord['payment_status'], ['failed', 'expired'], true)): ?>
+                                <span class="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 text-xs font-bold">✕ <?= e(ucfirst($ord['payment_status'])) ?></span>
                             <?php else: ?>
                                 <span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 text-xs font-bold">⏳ Pending</span>
                             <?php endif; ?>

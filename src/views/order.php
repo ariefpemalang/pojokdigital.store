@@ -69,6 +69,10 @@ require ROOT_PATH . '/src/views/layouts/header.php';
                     <span class="inline-flex items-center gap-2 bg-emerald-100 text-emerald-800 text-sm font-extrabold px-4 py-2 rounded-xl">
                         ✅ LUNAS — Akses Produk Aktif
                     </span>
+                <?php elseif (in_array($order['payment_status'], ['failed', 'expired'], true)): ?>
+                    <span class="inline-flex items-center gap-2 bg-rose-100 text-rose-800 text-sm font-extrabold px-4 py-2 rounded-xl">
+                        ✕ <?= $order['payment_status'] === 'expired' ? 'Kedaluwarsa' : 'Pembayaran Gagal' ?>
+                    </span>
                 <?php else: ?>
                     <span class="inline-flex items-center gap-2 bg-amber-100 text-amber-800 text-sm font-extrabold px-4 py-2 rounded-xl">
                         ⏳ Menunggu Pembayaran
@@ -135,7 +139,77 @@ require ROOT_PATH . '/src/views/layouts/header.php';
     <?php else: ?>
         <!-- PAYMENT INSTRUCTIONS -->
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-            <?php if ($order['payment_method'] === 'midtrans' && !empty($order['midtrans_snap_token'])): ?>
+            <?php if ($order['payment_method'] === 'qrin'): ?>
+                <?php $qrinNominal = (int)($order['qrin_amount'] ?: $order['total_amount']); ?>
+                <div class="md:col-span-2 bg-white rounded-2xl border-2 border-teal-200 p-6 sm:p-8 shadow-sm">
+                    <?php if (!empty($order['qrin_qris_data'])): ?>
+                        <div class="max-w-md mx-auto text-center space-y-4">
+                            <span class="inline-block text-xs font-extrabold uppercase tracking-wider bg-teal-100 text-teal-800 px-3 py-1 rounded-full">QRIS Pembayaran Otomatis</span>
+                            <h2 class="text-xl font-extrabold text-slate-900">Scan QRIS untuk Membayar</h2>
+                            <p class="text-sm text-slate-600">
+                                Nominal Bayar: <strong class="text-lg text-teal-700"><?= format_rupiah($qrinNominal) ?></strong>
+                            </p>
+
+                            <div class="inline-block bg-white p-4 rounded-2xl border-2 border-slate-200 shadow-sm">
+                                <div id="qrin-qrcode-box" class="flex items-center justify-center"></div>
+                            </div>
+
+                            <p class="text-xs text-slate-500">
+                                Mendukung <strong>GoPay, OVO, DANA, ShopeePay, LinkAja, BCA Mobile, Livin' Mandiri, BRImo, BNI Mobile</strong>, dan semua aplikasi berlogo QRIS.
+                            </p>
+
+                            <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                                <button type="button" id="download-qris-btn"
+                                        class="bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl transition">
+                                    ⬇️ Simpan Gambar QRIS
+                                </button>
+                                <button type="button" onclick="window.location.reload()"
+                                        class="bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs sm:text-sm font-bold px-4 py-2.5 rounded-xl transition">
+                                    🔄 Cek Status Sekarang
+                                </button>
+                            </div>
+
+                            <?php if (!empty($order['qrin_validity'])): ?>
+                                <p class="text-[11px] text-slate-400">Batas waktu bayar: <?= e($order['qrin_validity']) ?></p>
+                            <?php endif; ?>
+                            <p class="text-xs text-emerald-700 font-semibold animate-pulse">● Menunggu konfirmasi otomatis (halaman ini akan terbuka otomatis setelah dibayar)...</p>
+                        </div>
+                    <?php elseif (!empty($order['qrin_va_number'])): ?>
+                        <div class="max-w-lg mx-auto text-center space-y-4">
+                            <span class="inline-block text-xs font-extrabold uppercase tracking-wider bg-teal-100 text-teal-800 px-3 py-1 rounded-full">
+                                <?= e($order['qrin_va_bank'] ?: 'Virtual Account') ?>
+                            </span>
+                            <h2 class="text-xl font-extrabold text-slate-900">Transfer ke Nomor Virtual Account</h2>
+                            <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 space-y-3">
+                                <div>
+                                    <span class="text-xs font-bold text-slate-500 uppercase block">Nomor Virtual Account</span>
+                                    <div class="text-2xl sm:text-3xl font-extrabold tracking-wider text-slate-900 mt-1 select-all">
+                                        <?= e($order['qrin_va_number']) ?>
+                                    </div>
+                                </div>
+                                <button type="button" onclick="navigator.clipboard.writeText('<?= e($order['qrin_va_number']) ?>'); showToast('Nomor VA berhasil disalin!')"
+                                        class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-4 py-2 rounded-xl transition">
+                                    📋 Salin Nomor VA
+                                </button>
+                                <div class="pt-3 border-t border-slate-200 flex items-center justify-between text-sm">
+                                    <span class="text-slate-500">Total Transfer:</span>
+                                    <strong class="text-lg text-teal-700"><?= format_rupiah($qrinNominal) ?></strong>
+                                </div>
+                            </div>
+                            <?php if (!empty($order['qrin_validity'])): ?>
+                                <p class="text-[11px] text-slate-400">Batas waktu bayar: <?= e($order['qrin_validity']) ?></p>
+                            <?php endif; ?>
+                            <div class="pt-1">
+                                <button type="button" onclick="window.location.reload()"
+                                        class="bg-teal-50 hover:bg-teal-100 text-teal-800 text-sm font-bold px-5 py-2.5 rounded-xl transition">
+                                    🔄 Cek Status Pembayaran
+                                </button>
+                            </div>
+                            <p class="text-xs text-emerald-700 font-semibold animate-pulse">● Menunggu pembayaran otomatis (halaman akan refresh sendiri setelah lunas)...</p>
+                        </div>
+                    <?php endif; ?>
+                </div>
+            <?php elseif ($order['payment_method'] === 'midtrans' && !empty($order['midtrans_snap_token'])): ?>
                 <div class="md:col-span-2 bg-white rounded-2xl border-2 border-indigo-200 p-6 sm:p-8 text-center space-y-4 shadow-sm">
                     <h2 class="text-xl font-extrabold text-slate-900">Selesaikan Pembayaran Otomatis</h2>
                     <p class="text-sm text-slate-600 max-w-lg mx-auto">
@@ -228,6 +302,58 @@ document.addEventListener('DOMContentLoaded', function () {
     if (window.Cart) window.Cart.clear();
 });
 </script>
+<?php endif; ?>
+
+<?php if (!$isPaid && $order['payment_method'] === 'qrin'): ?>
+    <?php if (!empty($order['qrin_qris_data'])): ?>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const box = document.getElementById('qrin-qrcode-box');
+        if (box && typeof QRCode !== 'undefined') {
+            new QRCode(box, {
+                text: <?= json_encode($order['qrin_qris_data']) ?>,
+                width: 240,
+                height: 240,
+                colorDark: '#0f172a',
+                colorLight: '#ffffff',
+                correctLevel: QRCode.CorrectLevel.M
+            });
+        }
+        const dlBtn = document.getElementById('download-qris-btn');
+        if (dlBtn) {
+            dlBtn.addEventListener('click', function () {
+                const canvas = box ? box.querySelector('canvas') : null;
+                const img = box ? box.querySelector('img') : null;
+                const dataUrl = canvas ? canvas.toDataURL('image/png') : (img ? img.src : '');
+                if (!dataUrl) return;
+                const a = document.createElement('a');
+                a.href = dataUrl;
+                a.download = 'QRIS-<?= e($order['order_code']) ?>.png';
+                a.click();
+            });
+        }
+    });
+    </script>
+    <?php endif; ?>
+
+    <?php if ($order['payment_status'] === 'pending'): ?>
+    <script>
+    document.addEventListener('DOMContentLoaded', function () {
+        const statusUrl = '/api/order-status?order=<?= urlencode($order['order_code']) ?>&token=<?= urlencode($order['access_token']) ?>';
+        const timer = setInterval(async function () {
+            try {
+                const res = await fetch(statusUrl);
+                const data = await res.json();
+                if (data && data.status && data.status !== 'pending') {
+                    clearInterval(timer);
+                    window.location.reload();
+                }
+            } catch (e) {}
+        }, 5000);
+    });
+    </script>
+    <?php endif; ?>
 <?php endif; ?>
 
 <?php if (!$isPaid && $order['payment_method'] === 'midtrans' && !empty($order['midtrans_snap_token']) && $midtransClientKey !== ''): ?>

@@ -190,3 +190,41 @@ function require_admin(): void
         redirect_to('/admin/login');
     }
 }
+
+function ensure_schema_migrations(PDO $pdo): void
+{
+    $ver = (int)setting($pdo, 'schema_version', '1');
+    if ($ver >= 2) {
+        return;
+    }
+
+    try {
+        $pdo->exec("ALTER TABLE `orders` MODIFY COLUMN `payment_method` VARCHAR(30) NOT NULL DEFAULT 'manual'");
+
+        $cols = [];
+        foreach ($pdo->query("SHOW COLUMNS FROM `orders`") as $row) {
+            $cols[$row['Field']] = true;
+        }
+
+        $addCols = [
+            'qrin_channel'   => "ADD COLUMN `qrin_channel` VARCHAR(30) NULL AFTER `midtrans_transaction_id`",
+            'qrin_reference' => "ADD COLUMN `qrin_reference` VARCHAR(100) NULL AFTER `qrin_channel`",
+            'qrin_va_bank'   => "ADD COLUMN `qrin_va_bank` VARCHAR(100) NULL AFTER `qrin_reference`",
+            'qrin_va_number' => "ADD COLUMN `qrin_va_number` VARCHAR(100) NULL AFTER `qrin_va_bank`",
+            'qrin_qris_data' => "ADD COLUMN `qrin_qris_data` TEXT NULL AFTER `qrin_va_number`",
+            'qrin_amount'    => "ADD COLUMN `qrin_amount` INT UNSIGNED NULL AFTER `qrin_qris_data`",
+            'qrin_validity'  => "ADD COLUMN `qrin_validity` VARCHAR(60) NULL AFTER `qrin_amount`",
+        ];
+
+        foreach ($addCols as $col => $sqlPart) {
+            if (!isset($cols[$col])) {
+                $pdo->exec("ALTER TABLE `orders` $sqlPart");
+            }
+        }
+
+        $stmt = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+        $stmt->execute(['schema_version', '2']);
+    } catch (Throwable $e) {
+        // Ignore non-fatal migration race
+    }
+}

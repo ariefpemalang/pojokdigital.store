@@ -10,6 +10,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $keys = [
             'site_name', 'site_tagline', 'hero_badge', 'hero_title', 'hero_subtitle',
             'whatsapp_number', 'footer_text', 'payment_mode', 'manual_bank_info',
+            'qrin_token', 'qrin_validity_minutes',
             'midtrans_is_production', 'midtrans_merchant_id', 'midtrans_client_key', 'midtrans_server_key'
         ];
 
@@ -39,7 +40,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->execute(['manual_qris_image', '']);
         }
 
+        // Reset cache metode QRIN agar sinkron ulang dengan token terbaru
+        $stmt->execute(['qrin_methods_cached_at', '0']);
+
         set_flash('success', 'Pengaturan toko & pembayaran berhasil disimpan!');
+        redirect_to('/admin/settings');
+    }
+
+    if ($action === 'sync_qrin') {
+        $res = qrin_get_payment_methods($pdo, true);
+        if ($res['ok']) {
+            $count = count($res['methods']);
+            set_flash('success', "Berhasil terhubung ke QRIN! Ditemukan {$count} metode pembayaran aktif.");
+        } else {
+            set_flash('error', 'Gagal sinkronisasi QRIN: ' . ($res['error'] ?? 'Periksa Token QRIN Anda.'));
+        }
         redirect_to('/admin/settings');
     }
 
@@ -56,8 +71,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$webhookUrl = base_url('/webhook/midtrans');
-$qrisImg = setting($pdo, 'manual_qris_image');
+$webhookUrl     = base_url('/webhook/midtrans');
+$qrinWebhookUrl = base_url('/webhook/qrin');
+$qrisImg        = setting($pdo, 'manual_qris_image');
+$qrinToken      = setting($pdo, 'qrin_token');
+$qrinMethods    = [];
+if ($qrinToken !== '') {
+    $cachedM = json_decode(setting($pdo, 'qrin_methods_cache'), true);
+    if (is_array($cachedM)) {
+        $qrinMethods = $cachedM;
+    }
+}
 ?>
 
 <div class="max-w-4xl space-y-6">
@@ -112,12 +136,57 @@ $qrisImg = setting($pdo, 'manual_qris_image');
 
             <div>
                 <label class="block text-xs font-bold text-slate-600 mb-1.5">Mode Pembayaran Aktif di Checkout</label>
-                <select name="payment_mode" class="w-full sm:w-80 px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white outline-none focus:border-indigo-500">
+                <select name="payment_mode" class="w-full sm:w-96 px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white outline-none focus:border-indigo-500">
                     <?php $pm = setting($pdo, 'payment_mode', 'manual'); ?>
-                    <option value="manual" <?= $pm === 'manual' ? 'selected' : '' ?>>Manual (Transfer Bank & QRIS Toko)</option>
-                    <option value="midtrans" <?= $pm === 'midtrans' ? 'selected' : '' ?>>Otomatis Midtrans Saja</option>
-                    <option value="both" <?= $pm === 'both' ? 'selected' : '' ?>>Keduanya (Midtrans + Manual)</option>
+                    <option value="qrin" <?= $pm === 'qrin' ? 'selected' : '' ?>>⚡ QRIN Otomatis Saja (QRIS & Virtual Account)</option>
+                    <option value="qrin_manual" <?= $pm === 'qrin_manual' ? 'selected' : '' ?>>⚡ QRIN Otomatis + Manual Cadangan (Disarankan)</option>
+                    <option value="manual" <?= $pm === 'manual' ? 'selected' : '' ?>>🏦 Manual Saja (Transfer Bank & QRIS Toko)</option>
+                    <option value="midtrans" <?= $pm === 'midtrans' ? 'selected' : '' ?>>Midtrans Otomatis Saja</option>
+                    <option value="both" <?= $pm === 'both' ? 'selected' : '' ?>>Midtrans + Manual</option>
+                    <option value="all" <?= $pm === 'all' ? 'selected' : '' ?>>Semua (QRIN + Midtrans + Manual)</option>
                 </select>
+            </div>
+
+            <!-- QRIN Payment Gateway -->
+            <div class="bg-teal-50/60 border border-teal-200 rounded-xl p-5 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <h3 class="text-sm font-bold text-teal-950">🟢 QRIN Payment Gateway (qrin.web.id — QRIS & Virtual Account Otomatis)</h3>
+                    <?php if ($qrinToken !== ''): ?>
+                        <span class="text-xs font-bold text-teal-700 bg-teal-100 px-2.5 py-1 rounded-lg">Token Terpasang</span>
+                    <?php endif; ?>
+                </div>
+                <div class="bg-white border border-teal-200 rounded-xl p-3 text-xs">
+                    <span class="font-bold text-slate-700 block mb-1">URL Callback QRIN (Tempel di Dashboard QRIN &gt; Setting Merchant &gt; Kredensial API):</span>
+                    <code class="text-teal-700 font-mono select-all"><?= e($qrinWebhookUrl) ?></code>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div class="sm:col-span-2">
+                        <label class="block text-xs font-bold text-slate-600 mb-1">Token QRIN (`token_qrin`)</label>
+                        <input type="password" name="qrin_token" value="<?= e($qrinToken) ?>"
+                               placeholder="Tempel token_qrin dari Setting Merchant > Kredensial API"
+                               class="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl outline-none focus:border-teal-500">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1">Masa Berlaku (Menit)</label>
+                        <input type="number" name="qrin_validity_minutes" min="10" max="1440" value="<?= e(setting($pdo, 'qrin_validity_minutes', '180')) ?>"
+                               class="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-300 rounded-xl outline-none focus:border-teal-500">
+                    </div>
+                </div>
+                <?php if (!empty($qrinMethods)): ?>
+                    <div class="bg-white border border-teal-100 rounded-xl p-3">
+                        <p class="text-xs font-bold text-slate-600 mb-2">Channel Aktif di Akun QRIN Anda (<?= count($qrinMethods) ?>):</p>
+                        <div class="flex flex-wrap gap-2">
+                            <?php foreach ($qrinMethods as $m): ?>
+                                <span class="inline-flex items-center gap-1.5 text-xs font-semibold bg-teal-50 border border-teal-200 text-teal-900 px-2.5 py-1 rounded-lg">
+                                    <?php if (!empty($m['logo_url'])): ?>
+                                        <img src="<?= e($m['logo_url']) ?>" alt="" class="h-3.5 w-auto">
+                                    <?php endif; ?>
+                                    <?= e($m['payment_name'] ?? $m['payment_method']) ?>
+                                </span>
+                            <?php endforeach; ?>
+                        </div>
+                    </div>
+                <?php endif; ?>
             </div>
 
             <!-- Manual Bank & QRIS -->
@@ -181,6 +250,20 @@ $qrisImg = setting($pdo, 'manual_qris_image');
             💾 Simpan Semua Pengaturan
         </button>
     </form>
+
+    <?php if ($qrinToken !== ''): ?>
+        <form method="POST" action="/admin/settings" class="bg-teal-50 border border-teal-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="sync_qrin">
+            <div>
+                <h3 class="text-sm font-bold text-teal-950">Sinkronisasi Metode Pembayaran QRIN</h3>
+                <p class="text-xs text-teal-800">Klik tombol di samping setelah menyimpan Token QRIN untuk menarik daftar QRIS & Virtual Account aktif dari akun Anda.</p>
+            </div>
+            <button type="submit" class="flex-shrink-0 bg-teal-600 hover:bg-teal-700 text-white font-bold px-4 py-2.5 rounded-xl text-xs sm:text-sm transition shadow-sm">
+                🔄 Tes & Sinkronkan Channel QRIN
+            </button>
+        </form>
+    <?php endif; ?>
 
     <!-- Change Admin Password -->
     <form method="POST" action="/admin/settings" class="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">

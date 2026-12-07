@@ -1,6 +1,19 @@
 <?php
-$paymentMode = setting($pdo, 'payment_mode', 'manual'); // manual | midtrans | both
+$paymentMode   = setting($pdo, 'payment_mode', 'manual');
 $midtransReady = trim(setting($pdo, 'midtrans_server_key')) !== '' && trim(setting($pdo, 'midtrans_client_key')) !== '';
+$qrinReady     = trim(setting($pdo, 'qrin_token')) !== '';
+
+$qrinEnabled     = in_array($paymentMode, ['qrin', 'qrin_manual', 'all'], true) && $qrinReady;
+$midtransEnabled = in_array($paymentMode, ['midtrans', 'both', 'all'], true) && $midtransReady;
+$manualEnabled   = in_array($paymentMode, ['manual', 'qrin_manual', 'both', 'all'], true) || (!$qrinEnabled && !$midtransEnabled);
+
+$qrinChannels = [];
+if ($qrinEnabled) {
+    $qrinRes = qrin_get_payment_methods($pdo);
+    $qrinChannels = !empty($qrinRes['methods']) ? $qrinRes['methods'] : [
+        ['payment_method' => 'qris', 'payment_name' => 'QRIS (Semua E-Wallet & M-Banking)', 'logo_url' => ''],
+    ];
+}
 
 // Handle Checkout POST
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -73,10 +86,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $totalAmount = max(0, $subtotal - $discount);
 
     // Determine payment method
-    if ($method === 'midtrans' && ($paymentMode === 'midtrans' || $paymentMode === 'both') && $midtransReady) {
+    $chosenMethod = 'manual';
+    $qrinChannel  = null;
+
+    if (str_starts_with($method, 'qrin:') && $qrinEnabled) {
+        $chosenMethod = 'qrin';
+        $qrinChannel  = preg_replace('/[^a-z0-9_]/', '', strtolower(substr($method, 5))) ?: 'qris';
+    } elseif ($method === 'midtrans' && $midtransEnabled) {
         $chosenMethod = 'midtrans';
-    } else {
-        $chosenMethod = 'manual';
     }
 
     $orderCode   = 'PD-' . date('Ymd') . '-' . strtoupper(bin2hex(random_bytes(3)));
@@ -85,8 +102,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $pdo->beginTransaction();
     try {
         $insOrder = $pdo->prepare(
-            "INSERT INTO orders (order_code, access_token, customer_name, customer_email, customer_whatsapp, subtotal, discount_amount, coupon_code, total_amount, payment_method, payment_status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')"
+            "INSERT INTO orders (order_code, access_token, customer_name, customer_email, customer_whatsapp, subtotal, discount_amount, coupon_code, total_amount, payment_method, qrin_channel, payment_status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')"
         );
         $insOrder->execute([
             $orderCode,
@@ -99,6 +116,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $appliedCoupon,
             $totalAmount,
             $chosenMethod,
+            $qrinChannel,
         ]);
         $orderId = (int)$pdo->lastInsertId();
 
@@ -125,6 +143,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($totalAmount === 0) {
         mark_order_paid($pdo, $orderId, 'FREE-ORDER');
         redirect_to('/order/' . $orderCode . '?token=' . $accessToken . '&clear_cart=1');
+    }
+
+    // Create QRIN Transaction if chosen
+    if ($chosenMethod === 'qrin') {
+        $orderRow = [
+            'order_code'        => $orderCode,
+            'customer_name'     => $name,
+            'customer_email'    => $email,
+            'customer_whatsapp' => $wa,
+            'discount_amount'   => $discount,
+            'total_amount'      => $totalAmount,
+        ];
+        $qrinCreate = qrin_create_transaction($pdo, $orderRow, $orderItems, (string)$qrinChannel);
+        if ($qrinCreate['ok']) {
+            $qd = $qrinCreate['data'];
+            $pdo->prepare(
+                "UPDATE orders SET qrin_va_bank = ?, qrin_va_number = ?, qrin_qris_data = ?, qrin_amount = ?, qrin_validity = ? WHERE id = ?"
+            )->execute([
+                $qd['va_bank'] ?? null,
+                $qd['va_number'] ?? null,
+                $qd['qris_data'] ?? null,
+                isset($qd['amount_value']) ? (int)$qd['amount_value'] : $totalAmount,
+                $qd['validity'] ?? null,
+                $orderId,
+            ]);
+            redirect_to('/order/' . $orderCode . '?token=' . $accessToken . '&clear_cart=1');
+        } else {
+            // Hapus draft order gagal agar pembeli bisa pilih metode lain
+            $pdo->prepare("DELETE FROM orders WHERE id = ?")->execute([$orderId]);
+            set_flash('error', 'QRIN error: ' . $qrinCreate['error']);
+            redirect_to('/checkout');
+        }
     }
 
     // Create Midtrans Snap Token if chosen
@@ -202,20 +252,45 @@ require ROOT_PATH . '/src/views/layouts/header.php';
             <div class="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
                 <h2 class="text-lg font-bold text-slate-900 border-b border-slate-100 pb-3">2. Metode Pembayaran</h2>
 
-                <div class="space-y-3">
-                    <?php if (($paymentMode === 'midtrans' || $paymentMode === 'both') && $midtransReady): ?>
+                <div class="space-y-2.5" id="payment-methods-list">
+                    <?php if ($qrinEnabled): ?>
+                        <?php foreach ($qrinChannels as $idx => $ch):
+                            $chCode  = (string)($ch['payment_method'] ?? 'qris');
+                            $chName  = (string)($ch['payment_name'] ?? strtoupper($chCode));
+                            $chLogo  = (string)($ch['logo_url'] ?? '');
+                            $minAmt  = ($chCode === 'qris') ? 1000 : 10000;
+                            $checked = ($idx === 0) ? 'checked' : '';
+                        ?>
+                            <label class="qrin-method-option flex items-center justify-between gap-3 p-3.5 border-2 <?= $idx === 0 ? 'border-teal-300 bg-teal-50/40' : 'border-slate-200' ?> rounded-xl cursor-pointer hover:border-teal-400 transition"
+                                   data-min="<?= $minAmt ?>">
+                                <div class="flex items-center gap-3">
+                                    <input type="radio" name="payment_method" value="qrin:<?= e($chCode) ?>" <?= $checked ?> class="accent-teal-600">
+                                    <?php if ($chLogo !== ''): ?>
+                                        <img src="<?= e($chLogo) ?>" alt="<?= e($chName) ?>" class="h-6 w-auto object-contain">
+                                    <?php endif; ?>
+                                    <div>
+                                        <span class="font-bold text-slate-900 text-sm block"><?= e($chName) ?></span>
+                                        <span class="text-[11px] text-teal-700 font-medium method-note">⚡ Verifikasi Otomatis 24 Jam (Instan)</span>
+                                    </div>
+                                </div>
+                                <span class="text-[10px] font-extrabold uppercase bg-teal-100 text-teal-800 px-2 py-0.5 rounded-md flex-shrink-0">Otomatis</span>
+                            </label>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+
+                    <?php if ($midtransEnabled): ?>
                         <label class="flex items-start gap-3 p-4 border-2 border-indigo-200 bg-indigo-50/40 rounded-xl cursor-pointer hover:border-indigo-400 transition">
-                            <input type="radio" name="payment_method" value="midtrans" checked class="mt-1 accent-indigo-600">
+                            <input type="radio" name="payment_method" value="midtrans" <?= !$qrinEnabled ? 'checked' : '' ?> class="mt-1 accent-indigo-600">
                             <div>
-                                <span class="font-bold text-slate-900 text-sm block">⚡ Pembayaran Otomatis (QRIS, GoPay, OVO, Virtual Account)</span>
-                                <span class="text-xs text-slate-500">Verifikasi otomatis 24 jam — akses produk langsung terbuka dalam hitungan detik setelah bayar.</span>
+                                <span class="font-bold text-slate-900 text-sm block">⚡ Pembayaran Otomatis Midtrans (QRIS, GoPay, OVO, VA)</span>
+                                <span class="text-xs text-slate-500">Verifikasi otomatis 24 jam — akses produk langsung terbuka setelah bayar.</span>
                             </div>
                         </label>
                     <?php endif; ?>
 
-                    <?php if ($paymentMode === 'manual' || $paymentMode === 'both' || !$midtransReady): ?>
+                    <?php if ($manualEnabled): ?>
                         <label class="flex items-start gap-3 p-4 border border-slate-200 rounded-xl cursor-pointer hover:border-indigo-400 transition">
-                            <input type="radio" name="payment_method" value="manual" <?= ($paymentMode === 'manual' || !$midtransReady) ? 'checked' : '' ?> class="mt-1 accent-indigo-600">
+                            <input type="radio" name="payment_method" value="manual" <?= (!$qrinEnabled && !$midtransEnabled) ? 'checked' : '' ?> class="mt-1 accent-indigo-600">
                             <div>
                                 <span class="font-bold text-slate-900 text-sm block">🏦 Transfer Bank / QRIS Manual</span>
                                 <span class="text-xs text-slate-500">Transfer ke rekening/QRIS toko lalu upload bukti transfer atau konfirmasi WhatsApp.</span>
@@ -314,6 +389,33 @@ document.addEventListener('DOMContentLoaded', function () {
     subEl.textContent = fmt(subtotal);
     totEl.textContent = fmt(subtotal);
 
+    function refreshMethodLimits(currentTotal) {
+        const opts = document.querySelectorAll('.qrin-method-option');
+        opts.forEach(opt => {
+            const min = Number(opt.dataset.min || 0);
+            const radio = opt.querySelector('input[type="radio"]');
+            const note = opt.querySelector('.method-note');
+            if (!radio) return;
+
+            if (currentTotal > 0 && currentTotal < min) {
+                radio.disabled = true;
+                opt.classList.add('opacity-50', 'pointer-events-none');
+                if (note) note.textContent = 'Minimal transaksi ' + fmt(min);
+                if (radio.checked) {
+                    radio.checked = false;
+                    const fallback = document.querySelector('input[name="payment_method"]:not(:disabled)');
+                    if (fallback) fallback.checked = true;
+                }
+            } else {
+                radio.disabled = false;
+                opt.classList.remove('opacity-50', 'pointer-events-none');
+                if (note) note.textContent = '⚡ Verifikasi Otomatis 24 Jam (Instan)';
+            }
+        });
+    }
+
+    refreshMethodLimits(subtotal);
+
     document.getElementById('apply-coupon-btn').addEventListener('click', async function () {
         const code = document.getElementById('coupon-input').value.trim().toUpperCase();
         const fb = document.getElementById('coupon-feedback');
@@ -330,12 +432,14 @@ document.addEventListener('DOMContentLoaded', function () {
                 discRow.classList.remove('hidden');
                 discEl.textContent = '- ' + fmt(data.discount);
                 totEl.textContent = fmt(data.total);
+                refreshMethodLimits(data.total);
                 fb.classList.add('text-emerald-600');
                 fb.textContent = '✓ ' + data.message;
             } else {
                 document.getElementById('checkout-coupon-hidden').value = '';
                 discRow.classList.add('hidden');
                 totEl.textContent = fmt(subtotal);
+                refreshMethodLimits(subtotal);
                 fb.classList.add('text-rose-600');
                 fb.textContent = '✕ ' + (data.message || 'Kupon tidak berlaku.');
             }

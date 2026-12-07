@@ -34,5 +34,7 @@ if (session_status() === PHP_SESSION_NONE) {
 require_once ROOT_PATH . '/src/db.php';
 require_once ROOT_PATH . '/src/helpers.php';
 require_once ROOT_PATH . '/src/midtrans.php';
+require_once ROOT_PATH . '/src/qrin.php';
 
 $pdo = get_pdo($appConfig['db']);
+ensure_schema_migrations($pdo);
