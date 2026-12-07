@@ -35,6 +35,7 @@ require_once ROOT_PATH . '/src/db.php';
 require_once ROOT_PATH . '/src/helpers.php';
 require_once ROOT_PATH . '/src/midtrans.php';
 require_once ROOT_PATH . '/src/qrin.php';
+require_once ROOT_PATH . '/src/notifications.php';
 
 $pdo = get_pdo($appConfig['db']);
 ensure_schema_migrations($pdo);

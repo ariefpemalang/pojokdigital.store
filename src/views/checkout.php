@@ -168,6 +168,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $qd['validity'] ?? null,
                 $orderId,
             ]);
+            try { notify_order_created($pdo, $orderId); } catch (Throwable $e) {}
             redirect_to('/order/' . $orderCode . '?token=' . $accessToken . '&clear_cart=1');
         } else {
             // Hapus draft order gagal agar pembeli bisa pilih metode lain
@@ -192,12 +193,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $snap = midtrans_create_snap_token($pdo, $orderRow, $orderItems);
         if ($snap['ok']) {
             $pdo->prepare("UPDATE orders SET midtrans_snap_token = ? WHERE id = ?")->execute([$snap['token'], $orderId]);
+            try { notify_order_created($pdo, $orderId); } catch (Throwable $e) {}
             redirect_to('/order/' . $orderCode . '?token=' . $accessToken . '&clear_cart=1&pay=1');
         } else {
             set_flash('error', 'Midtrans error: ' . $snap['error'] . '. Pesanan dialihkan ke halaman pembayaran.');
         }
     }
 
+    try { notify_order_created($pdo, $orderId); } catch (Throwable $e) {}
     redirect_to('/order/' . $orderCode . '?token=' . $accessToken . '&clear_cart=1');
 }
 

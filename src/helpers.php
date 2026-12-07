@@ -173,6 +173,14 @@ function mark_order_paid(PDO $pdo, int $orderId, ?string $transactionId = null):
         }
 
         $pdo->commit();
+
+        try {
+            if (function_exists('notify_order_paid')) {
+                notify_order_paid($pdo, $orderId);
+            }
+        } catch (Throwable $notifyErr) {
+            // Jangan gagalkan status lunas jika SMTP/WA sedang bermasalah
+        }
     } catch (Throwable $e) {
         $pdo->rollBack();
         throw $e;
@@ -194,12 +202,14 @@ function require_admin(): void
 function ensure_schema_migrations(PDO $pdo): void
 {
     $ver = (int)setting($pdo, 'schema_version', '1');
-    if ($ver >= 2) {
+    if ($ver >= 3) {
         return;
     }
 
     try {
-        $pdo->exec("ALTER TABLE `orders` MODIFY COLUMN `payment_method` VARCHAR(30) NOT NULL DEFAULT 'manual'");
+        if ($ver < 2) {
+            $pdo->exec("ALTER TABLE `orders` MODIFY COLUMN `payment_method` VARCHAR(30) NOT NULL DEFAULT 'manual'");
+        }
 
         $cols = [];
         foreach ($pdo->query("SHOW COLUMNS FROM `orders`") as $row) {
@@ -207,13 +217,15 @@ function ensure_schema_migrations(PDO $pdo): void
         }
 
         $addCols = [
-            'qrin_channel'   => "ADD COLUMN `qrin_channel` VARCHAR(30) NULL AFTER `midtrans_transaction_id`",
-            'qrin_reference' => "ADD COLUMN `qrin_reference` VARCHAR(100) NULL AFTER `qrin_channel`",
-            'qrin_va_bank'   => "ADD COLUMN `qrin_va_bank` VARCHAR(100) NULL AFTER `qrin_reference`",
-            'qrin_va_number' => "ADD COLUMN `qrin_va_number` VARCHAR(100) NULL AFTER `qrin_va_bank`",
-            'qrin_qris_data' => "ADD COLUMN `qrin_qris_data` TEXT NULL AFTER `qrin_va_number`",
-            'qrin_amount'    => "ADD COLUMN `qrin_amount` INT UNSIGNED NULL AFTER `qrin_qris_data`",
-            'qrin_validity'  => "ADD COLUMN `qrin_validity` VARCHAR(60) NULL AFTER `qrin_amount`",
+            'qrin_channel'    => "ADD COLUMN `qrin_channel` VARCHAR(30) NULL AFTER `midtrans_transaction_id`",
+            'qrin_reference'  => "ADD COLUMN `qrin_reference` VARCHAR(100) NULL AFTER `qrin_channel`",
+            'qrin_va_bank'    => "ADD COLUMN `qrin_va_bank` VARCHAR(100) NULL AFTER `qrin_reference`",
+            'qrin_va_number'  => "ADD COLUMN `qrin_va_number` VARCHAR(100) NULL AFTER `qrin_va_bank`",
+            'qrin_qris_data'  => "ADD COLUMN `qrin_qris_data` TEXT NULL AFTER `qrin_va_number`",
+            'qrin_amount'     => "ADD COLUMN `qrin_amount` INT UNSIGNED NULL AFTER `qrin_qris_data`",
+            'qrin_validity'   => "ADD COLUMN `qrin_validity` VARCHAR(60) NULL AFTER `qrin_amount`",
+            'email_sent_at'   => "ADD COLUMN `email_sent_at` DATETIME NULL DEFAULT NULL AFTER `qrin_validity`",
+            'wa_paid_sent_at' => "ADD COLUMN `wa_paid_sent_at` DATETIME NULL DEFAULT NULL AFTER `email_sent_at`",
         ];
 
         foreach ($addCols as $col => $sqlPart) {
@@ -223,7 +235,7 @@ function ensure_schema_migrations(PDO $pdo): void
         }
 
         $stmt = $pdo->prepare("INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
-        $stmt->execute(['schema_version', '2']);
+        $stmt->execute(['schema_version', '3']);
     } catch (Throwable $e) {
         // Ignore non-fatal migration race
     }
