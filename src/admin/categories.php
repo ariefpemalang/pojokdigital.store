@@ -1,6 +1,5 @@
 <?php
-$adminTitle = 'Kelola Kategori Produk';
-require ROOT_PATH . '/src/admin/layout_top.php';
+require_admin();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
@@ -34,6 +33,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect_to('/admin/categories');
     }
 }
+
+$adminTitle = 'Kelola Kategori Produk';
+require ROOT_PATH . '/src/admin/layout_top.php';
 
 $categories = $pdo->query("SELECT c.*, (SELECT COUNT(*) FROM products p WHERE p.category_id = c.id) AS total_products FROM categories c ORDER BY c.sort_order ASC, c.id ASC")->fetchAll();
 ?>

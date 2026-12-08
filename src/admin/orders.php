@@ -1,6 +1,5 @@
 <?php
-$adminTitle = 'Kelola Pesanan & Pembayaran';
-require ROOT_PATH . '/src/admin/layout_top.php';
+require_admin();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
@@ -16,6 +15,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     redirect_to('/admin/orders');
 }
+
+$adminTitle = 'Kelola Pesanan & Pembayaran';
+require ROOT_PATH . '/src/admin/layout_top.php';
 
 $statusFilter = trim((string)($_GET['status'] ?? ''));
 $qFilter      = trim((string)($_GET['q'] ?? ''));

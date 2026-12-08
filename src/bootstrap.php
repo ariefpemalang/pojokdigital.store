@@ -18,6 +18,9 @@ $appConfig = require CONFIG_FILE;
 date_default_timezone_set($appConfig['app']['timezone'] ?? 'Asia/Jakarta');
 
 if (session_status() === PHP_SESSION_NONE) {
+    if (!ob_get_level()) {
+        ob_start();
+    }
     $isSecure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         || (isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && str_contains(strtolower($_SERVER['HTTP_X_FORWARDED_PROTO']), 'https'));
 

@@ -1,6 +1,5 @@
 <?php
-$adminTitle = 'Kelola Kupon Diskon';
-require ROOT_PATH . '/src/admin/layout_top.php';
+require_admin();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
@@ -41,6 +40,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect_to('/admin/coupons');
     }
 }
+
+$adminTitle = 'Kelola Kupon Diskon';
+require ROOT_PATH . '/src/admin/layout_top.php';
 
 $coupons = $pdo->query("SELECT * FROM coupons ORDER BY id DESC")->fetchAll();
 ?>

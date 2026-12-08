@@ -1,6 +1,5 @@
 <?php
-$adminTitle = 'Kelola Produk Digital';
-require ROOT_PATH . '/src/admin/layout_top.php';
+require_admin();
 
 // Handle Delete
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete') {
@@ -147,6 +146,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save'
 
     redirect_to('/admin/products');
 }
+
+$adminTitle = 'Kelola Produk Digital';
+require ROOT_PATH . '/src/admin/layout_top.php';
 
 $categories = $pdo->query("SELECT * FROM categories ORDER BY sort_order ASC, id ASC")->fetchAll();
 $products   = $pdo->query("SELECT p.*, c.name AS category_name FROM products p LEFT JOIN categories c ON c.id = p.category_id ORDER BY p.id DESC")->fetchAll();

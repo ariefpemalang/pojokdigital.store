@@ -1,6 +1,5 @@
 <?php
-$adminTitle = 'Pengaturan Toko & Pembayaran';
-require ROOT_PATH . '/src/admin/layout_top.php';
+require_admin();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
@@ -115,6 +114,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         redirect_to('/admin/settings');
     }
 }
+
+$adminTitle = 'Pengaturan Toko & Pembayaran';
+require ROOT_PATH . '/src/admin/layout_top.php';
 
 $webhookUrl     = base_url('/webhook/midtrans');
 $qrinWebhookUrl = base_url('/webhook/qrin');
