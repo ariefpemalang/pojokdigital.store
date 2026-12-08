@@ -17,12 +17,13 @@ function smtp_read_response($fp): array
     return ['code' => $code, 'raw' => trim($data)];
 }
 
-function smtp_send_cmd($fp, string $cmd, array $expectedCodes): array
+function smtp_send_cmd($fp, string $cmd, array $expectedCodes, ?string $label = null): array
 {
     fwrite($fp, $cmd . "\r\n");
     $res = smtp_read_response($fp);
     if (!in_array($res['code'], $expectedCodes, true)) {
-        return ['ok' => false, 'error' => "SMTP error saat '$cmd': " . ($res['raw'] ?: 'Tidak ada respon')];
+        $cmdName = $label ?? $cmd;
+        return ['ok' => false, 'error' => "SMTP error saat '$cmdName': " . ($res['raw'] ?: 'Tidak ada respon')];
     }
     return ['ok' => true, 'res' => $res];
 }
@@ -33,7 +34,10 @@ function smtp_send_mail(PDO $pdo, string $toEmail, string $toName, string $subje
     $port       = (int)setting($pdo, 'smtp_port', '465');
     $encryption = strtolower(trim(setting($pdo, 'smtp_encryption', 'ssl')));
     $user       = trim(setting($pdo, 'smtp_user'));
-    $pass       = (string)setting($pdo, 'smtp_pass');
+    $pass       = trim((string)setting($pdo, 'smtp_pass'));
+    if (stripos($host, 'gmail.com') !== false) {
+        $pass = preg_replace('/\s+/', '', $pass);
+    }
     $fromEmail  = trim(setting($pdo, 'smtp_from_email')) ?: $user;
     $fromName   = trim(setting($pdo, 'smtp_from_name')) ?: setting($pdo, 'site_name', 'Pojok Digital');
 
@@ -82,9 +86,9 @@ function smtp_send_mail(PDO $pdo, string $toEmail, string $toName, string $subje
 
         $r = smtp_send_cmd($fp, 'AUTH LOGIN', [334]);
         if (!$r['ok']) return $r;
-        $r = smtp_send_cmd($fp, base64_encode($user), [334]);
+        $r = smtp_send_cmd($fp, base64_encode($user), [334], 'AUTH USERNAME');
         if (!$r['ok']) return $r;
-        $r = smtp_send_cmd($fp, base64_encode($pass), [235]);
+        $r = smtp_send_cmd($fp, base64_encode($pass), [235], 'AUTH PASSWORD');
         if (!$r['ok']) return $r;
 
         $r = smtp_send_cmd($fp, "MAIL FROM:<$fromEmail>", [250]);
@@ -112,7 +116,7 @@ function smtp_send_mail(PDO $pdo, string $toEmail, string $toName, string $subje
         $bodyEncoded = chunk_split(base64_encode($htmlBody));
         $message = implode("\r\n", $headers) . "\r\n\r\n" . $bodyEncoded . "\r\n.";
 
-        $r = smtp_send_cmd($fp, $message, [250]);
+        $r = smtp_send_cmd($fp, $message, [250], 'DATA BODY');
         if (!$r['ok']) return $r;
 
         @fwrite($fp, "QUIT\r\n");

@@ -330,12 +330,12 @@ if ($qrinToken !== '') {
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-600 mb-1">Username SMTP (Email)</label>
-                    <input type="text" name="smtp_user" value="<?= e(setting($pdo, 'smtp_user')) ?>"
+                    <input type="text" name="smtp_user" autocomplete="off" value="<?= e(setting($pdo, 'smtp_user')) ?>"
                            placeholder="emailanda@gmail.com" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none">
                 </div>
                 <div class="sm:col-span-2">
                     <label class="block text-xs font-bold text-slate-600 mb-1">Password SMTP / App Password</label>
-                    <input type="password" name="smtp_pass" value="<?= e(setting($pdo, 'smtp_pass')) ?>"
+                    <input type="password" name="smtp_pass" autocomplete="new-password" value="<?= e(setting($pdo, 'smtp_pass')) ?>"
                            placeholder="16 digit App Password atau password email" class="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none">
                 </div>
                 <div>
